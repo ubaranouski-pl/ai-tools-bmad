@@ -1,143 +1,55 @@
 # AGENTS.md
 
-Instructions for AI coding agents working in this repository.
+The agent runs as an unprivileged, non-root user in the `claude` container
+(`docker/docker-compose.yml`). The repo is bind-mounted at `/workspace` and
+shared live with the host. There is no Docker daemon access: the host user runs
+`make` (`config`, `build`, `up`, …). When a change needs validating, ask them to
+run `make config`.
 
-## 1. Project purpose
+## Env and secrets
 
-This repository uses Claude Code in an isolated Docker container as the
-primary development agent. The agent helps build and evolve the project
-ecosystem, including application services, Dockerfiles, and Docker
-Compose configuration.
+- `.env` is committed and holds only safe defaults or examples. Document every
+  new variable there. Real values go in the gitignored `.env.local`, which the
+  Makefile loads after `.env`, so `.env.local` wins.
+- Pass variables explicitly, per service, and only the ones that service needs.
+  Compose does not inject env-file values on its own.
+- Never print, copy or commit values from `.env.local`.
+- Auth uses the subscription login stored in the `claude_home` volume. Don't
+  add `ANTHROPIC_API_KEY` to the container.
 
-The host user and Claude container share the repository directory.
-Changes made by either side must be visible to the other immediately
-through a Docker bind mount.
+## Isolation: do not weaken
 
-## 2. Environment configuration and secrets
+Never add any of these to get something working: a Docker socket, host
+networking, `privileged`, capabilities (keep `cap_drop: [ALL]`), extra host
+mounts, or a way to run commands on the host. Keep `no-new-privileges`, the
+read-only root filesystem, and the `noexec` `/tmp`. If something fails because
+of these, find the cause and propose the narrowest safe fix.
 
-Use two environment files:
+## Layout
 
--   `.env` is committed. It documents supported variables and contains
-    safe defaults or dummy/example values only.
--   `.env.local` is installation-specific, contains real local values,
-    and must be excluded from Git.
+- Each service's Docker files go in `docker/<service>/`. There is one Compose
+  file, `docker/docker-compose.yml`. Paths resolve from the repo root.
+- Reach other services by their Compose service name on `project_network`, not
+  `localhost`. Publish host ports only when needed, and document them.
 
-The Makefile must pass `.env` first and `.env.local` second using Docker
-Compose `--env-file` options, when `.env.local` exists. The later file
-overrides values from the earlier file. Preserve automatic host UID/GID
-detection if present.
+## Persistent state
 
-Document new configurable variables in `.env` using non-secret example
-values. Put real installation-specific values in `.env.local`. Never
-commit real credentials.
+`HOME=/home/claude` is the volume `<COMPOSE_PROJECT_NAME>_claude_home`. It holds
+the login, settings, sessions, memory, and the npm and uv caches. It is lost
+with `down -v`, `volume rm`, or a change to `COMPOSE_PROJECT_NAME`, so explain
+the impact and confirm before any of these. Facts that every session needs
+belong in this file, not only in auto-memory.
 
-Compose interpolation files do not automatically inject every variable
-into a container. Explicitly declare only the variables a service needs
-under that service's `environment:` or `env_file:` configuration. Avoid
-passing secrets to services that do not need them.
+## BMAD v7
 
-**Important trust boundary:** The entire repository is mounted into
-Claude Code at `/workspace`. Claude can therefore read files in the
-repository, including `.env.local`, even if that file is ignored by Git.
-Do not store credentials in `.env.local` if the agent must not be able
-to read them. Keep such secrets outside the mounted repository and do
-not mount their host locations into Claude.
+- Installed as skills in `.claude/skills/`. Commit `.claude/skills/`,
+  `skills-lock.json`, `_bmad/` and BMAD output.
+- Don't edit installed skill files. Put customizations in `_bmad/custom/` (use
+  the `bmad-customize` skill). Setup and updates go through the `bmad` skill or
+  `npx bmad-method update`.
+- To reinstall:
+  `npx bmad-method install -m method,toolsmith,tea,bmad-loop,creative,founder -t claude-code -y --no-telemetry`
+- Point uv's directories at `$HOME`, never at `/tmp` (`noexec`). New or updated
+  skills load only after Claude Code restarts.
 
-Claude Code can authenticate using its supported interactive account
-login, with its home/configuration directory persisted in a named Docker
-volume. An Anthropic API key is a separate, optional authentication
-method. Do not require or inject `ANTHROPIC_API_KEY` when
-subscription-based login is intended. Do not assume the two
-authentication methods are interchangeable.
-
-## 3. Claude container isolation and security
-
-Treat the Claude Code container as an unprivileged development
-environment, not as a host-management container.
-
-Maintain these constraints:
-
--   Mount only the repository root into `/workspace`, plus the dedicated
-    persistent Claude home volume.
--   Do not mount the host root filesystem, home directory, SSH
-    directory, Docker configuration directory, or other host paths.
--   Never mount `/var/run/docker.sock` or another Docker socket into
-    Claude.
--   Do not use host networking.
--   Do not enable privileged mode.
--   Drop Linux capabilities (`cap_drop: [ALL]`) unless a specific,
-    reviewed requirement makes an exception necessary.
--   Keep `no-new-privileges:true`.
--   Keep the container root filesystem read-only where practical, and
-    provide only necessary writable `tmpfs` locations and volumes.
--   Run Claude as a non-root user.
--   Do not grant additional host devices, capabilities, mounts, or
-    privileges merely to make a command work.
-
-Do not add a mechanism that lets Claude run commands directly on the
-host. Docker commands issued inside Claude must not gain access to the
-host Docker daemon. The host user remains responsible for managing the
-Docker daemon and starting/stopping the Compose project.
-
-The container still shares the host kernel, so Docker isolation is not
-an absolute security boundary. For stronger isolation, use a dedicated
-VM or an appropriately isolated/rootless container environment.
-
-## 4. Networking and service development
-
-Attach project services that need to communicate to the Compose project
-network.
-
-Use Docker Compose service names as internal DNS hostnames. For example,
-a service named `database` should be addressed by other containers using
-`database` and its container port, not `localhost`.
-
-Do not publish ports to the host unless host access is required for
-development or testing. Document published ports and avoid conflicts
-with other projects.
-
-Claude Code should be able to reach project services over the Docker
-network. This does not imply access to the Docker daemon.
-
-## 5. Changes and implementation practices
-
-Before changing Docker infrastructure:
-
-1.  Inspect the existing `Makefile`, `.env`, `.env.local` (without
-    exposing or copying its secrets), `.gitignore`, and Compose files.
-2.  Preserve the repository-root path conventions described above.
-3.  Check whether a variable is already documented before introducing
-    another name for the same setting.
-4.  Keep secrets out of committed files, logs, generated documentation,
-    and command output.
-5.  Update `.env` with a safe example when adding a configurable
-    variable.
-6.  Ensure each service receives a variable only when it needs it.
-7.  Validate changes with `make config`; build with `make build` or
-    `make up` when appropriate.
-8.  Explain any operation that deletes volumes or persistent data before
-    performing it.
-
-Prefer small, focused changes. Do not weaken container isolation or
-expand host mounts to work around path, permissions, or tooling
-problems. Diagnose the underlying issue and propose the narrowest safe
-change.
-
-## 6. Definition of done for Docker changes
-
-A Docker-related change is complete when:
-
--   Docker-specific files are in the appropriate `docker/<service>/`
-    directory, with Compose at `docker/docker-compose.yml`.
--   Paths resolve from the repository root as expected by the Makefile.
--   The intended Compose project name prefixes project resources.
--   `.env` contains only safe defaults/examples, and `.env.local`
-    remains untracked.
--   Only necessary variables are passed into each container.
--   Claude retains read/write access to the repository and no additional
-    host filesystem access has been introduced.
--   No Docker socket, host networking, privileged mode, or unnecessary
-    capabilities have been added.
--   `make config` succeeds.
--   Relevant services can be built and started using the Makefile.
--   The contents of this file is up-to-date.
+Keep this file current when infrastructure changes.

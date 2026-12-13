@@ -23,7 +23,7 @@ COMPOSE = docker compose \
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build up down start stop restart logs ps shell claude pull config
+.PHONY: help build up down start stop restart logs ps shell claude claude-continue claude-resume pull config
 
 ## Display available commands
 help:
@@ -74,6 +74,14 @@ shell:
 ## Start Claude Code interactive session
 claude:
 	$(COMPOSE) exec claude claude
+
+## Continue the most recent Claude Code session
+claude-continue:
+	$(COMPOSE) exec claude claude --continue
+
+## Pick a previous Claude Code session to resume
+claude-resume:
+	$(COMPOSE) exec claude claude --resume
 
 ## Pull latest images
 pull:

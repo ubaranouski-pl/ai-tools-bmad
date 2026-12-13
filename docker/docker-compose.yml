@@ -13,17 +13,15 @@ services:
     tty: true
     init: true
 
+    # Claude Code authenticates with subscription login, persisted in the
+    # claude_home volume. ANTHROPIC_API_KEY is intentionally not injected.
+    # Database variables are not passed until a database service exists.
     environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-
       APP_ENV: ${APP_ENV:-development}
       APP_DEBUG: ${APP_DEBUG:-false}
 
-      DATABASE_HOST: ${DATABASE_HOST:-database}
-      DATABASE_PORT: ${DATABASE_PORT:-5432}
-      POSTGRES_DB: ${POSTGRES_DB:-app}
-      POSTGRES_USER: ${POSTGRES_USER:-app}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      # Disables skills CLI telemetry (used by the BMAD installer).
+      DO_NOT_TRACK: ${DO_NOT_TRACK:-1}
 
     volumes:
       - type: bind
